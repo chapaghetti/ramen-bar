@@ -91,15 +91,16 @@ Timer {
     }
   property var fallbackBarConfig: ({
     position: "top",
-    transparent: false,
+    background: "none",
+    transparent: true,
     centerAnchor: "omarchy.clock",
     layout: { left: [], centerBegin: [], center: [], centerEnd: [], right: [] }
   })
   property var layoutConfig: fallbackBarConfig.layout
   property string centerAnchor: ""
-  property bool requestedTransparent: false
+  property bool requestedTransparent: true
   property bool useTransparentForeground: false
-  property bool transparent: false
+  property bool transparent: true
   property bool glassy: false
   readonly property color glassBackground: Qt.rgba(background.r, background.g, background.b, Math.min(background.a, 0.35))
   readonly property color barSurfaceColor: transparent ? "transparent" : (glassy ? glassBackground : background)
@@ -1535,6 +1536,7 @@ Timer {
       restoreForegroundAnimation()
       return
     }
+    transparent = true
     scheduleTransparentForegroundRefresh()
   }
 
