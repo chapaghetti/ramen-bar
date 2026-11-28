@@ -285,6 +285,30 @@ QML module:
 
 Then create `~/.config/omarchy/bar/modules/gpu.qml`. If you want to store it elsewhere, add a `source` path.
 
+### Hue lights module
+
+`widgets/Hue.qml` is an opt-in custom module for Philips Hue via `openhue`
+(AUR). It adds a clickable lamp icon to the bar with a popup beneath it for
+toggling lights, setting brightness and warmth, picking named colors, and
+switching all lights on or off. Left-click opens the popup; right-click or
+middle-click refreshes bridge state.
+
+The module is deliberately **not** enabled in the portable `shell.json`, so
+installing ramen-bar without `openhue` changes nothing. If `openhue` is missing,
+the icon hides itself. If `openhue` is installed but the bridge is unreachable,
+the icon dims and reports "Hue lights unavailable" in its tooltip and popup.
+
+To opt in, install the dependency and copy the module:
+
+```sh
+yay -S openhue
+cp widgets/Hue.qml ~/.config/omarchy/bar/modules/hue.qml
+```
+
+Then add `{ "id": "hue", "type": "qml" }` to a section of `bar.layout` in
+`~/.config/omarchy/shell.json` and reload the shell. A separate keybind such as
+`~/bin/hue-tui.sh` is unaffected if you keep one.
+
 Custom QML modules should be an `Item` with `implicitWidth` and `implicitHeight`. They may optionally define these properties, which the bar fills after loading:
 
 ```qml
