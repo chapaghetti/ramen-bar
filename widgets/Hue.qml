@@ -49,6 +49,10 @@ Item {
   readonly property string subnet: root.settings && root.settings.subnet
     ? String(root.settings.subnet) : ""
 
+  // Panel interface used by the bar's keyboard/IPC routing. Exposing these
+  // lets `omarchy.bar toggleModule hue` open the popup on the focused monitor.
+  readonly property bool opened: popup.open
+
   readonly property int totalCount: lights.length
   readonly property int onCount: {
     var count = 0
@@ -74,6 +78,10 @@ Item {
   implicitHeight: button.implicitHeight
   width: button.implicitWidth
   height: button.implicitHeight
+
+  function open() {
+    popup.open = true
+  }
 
   function close() {
     popup.open = false

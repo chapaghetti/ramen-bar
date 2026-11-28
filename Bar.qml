@@ -1688,6 +1688,20 @@ Timer {
     function syncHidden(): void {
       barHiddenProbe.running = true
     }
+
+    // Open or close a panel-style module by id on the focused monitor. Custom
+    // QML modules are not shell plugins, so shell.summon() cannot reach them;
+    // routing through the bar keeps per-monitor widgets and hotkeys in sync.
+    function toggleModule(id: string): string {
+      var item = root.findPanelWidget(id)
+      if (!item) return "not-found"
+      if (item.opened === true) {
+        item.close()
+        return "closed"
+      }
+      item.open()
+      return "opened"
+    }
   }
 
   Variants {

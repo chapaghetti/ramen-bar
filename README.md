@@ -312,6 +312,19 @@ Then add `{ "id": "hue", "type": "qml" }` to a section of `bar.layout` in
 `~/.config/omarchy/shell.json` and reload the shell. A separate keybind such as
 `~/bin/hue-tui.sh` is unaffected if you keep one.
 
+To open the popup from a keyboard shortcut, use the bar's `toggleModule` IPC.
+It routes to the module on the currently focused monitor:
+
+```sh
+omarchy-shell omarchy.bar toggleModule hue
+```
+
+For example, in `~/.config/hypr/bindings.lua`:
+
+```lua
+o.bind("SUPER + SHIFT + H", "Hue lights", "omarchy-shell omarchy.bar toggleModule hue")
+```
+
 #### Pairing and configuration
 
 On first run the icon dims and the popup asks you to press the physical link
