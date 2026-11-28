@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Dependency-free Hue bridge adapter for the ramen-bar Hue module.
+
+Only the Python standard library is used. Configuration lives outside this
+repository at ~/.config/ramen-bar/hue.json (override with --config) and holds
+the bridge address, the application key obtained by pressing the bridge's link
+button, and an optional subnet used for discovery.
+
+Commands:
+  status              Report bridge state and normalized lights as JSON.
+  discover            Find a bridge via SSDP or by scanning --subnet.
+  pair                Wait for the link button, then save the application key.
+  set <id> <json>     Update one light with a friendly patch.
+  set-all <json>      Update all known lights with a friendly patch.
+"""
+
+import argparse
+import ipaddress
+import json
+import os
+import socket
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib import error, parse, request
+
+# xy coordinates for the named presets exposed by the bar popup.
+COLORS = {
+    "white": [0.3127, 0.3290],
+    "red": [0.6400, 0.3300],
+    "orange": [0.6000, 0.3600],
+    "yellow": [0.4200, 0.5000],
+    "lime": [0.3000, 0.6000],
+    "green": [0.2000, 0.7000],
+    "blue": [0.1500, 0.1500],
+    "purple": [0.3500, 0.1500],
+    "pink": [0.5000, 0.2000],
+}
+
+OPENER = request.build_opener(request.ProxyHandler({}))
+
+
+class BridgeError(Exception):
+    pass
+
+
+def default_config_path():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "ramen-bar", "hue.json")
+
+
+def load_config(path):
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        raise BridgeError("cannot read config %s: %s" % (path, exc))
+
+
+def save_config(path, data):
+    parent = os.path.dirname(path) or "."
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        os.fchmod(fd, 0o600)
+        json.dump(data, handle, indent=2, sort_keys=True)
+        handle.write("\n")
+
+
+def http_json(url, method="GET", payload=None, timeout=4.0):
+    """Make one local API call and return decoded JSON."""
+    body = None
+    headers = {"Accept": "application/json"}
+    if payload is not None:
+        body = json.dumps(payload).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = request.Request(url, data=body, headers=headers, method=method)
+    try:
+        with OPENER.open(req, timeout=timeout) as response:
+            raw = response.read().decode("utf-8", "replace")
+    except error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "replace")
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise BridgeError("Hue bridge returned HTTP %s" % exc.code)
+    except (error.URLError, socket.timeout, OSError) as exc:
+        raise BridgeError("cannot reach Hue bridge: %s" % exc)
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise BridgeError("Hue bridge returned invalid JSON")
+
+
+def is_bridge_description(text):
+    lowered = text.lower()
+    return "hue bridge" in lowered or "philips hue" in lowered
+
+
+def probe_description(host, timeout=0.4):
+    try:
+        with OPENER.open("http://%s/description.xml" % host, timeout=timeout) as response:
+            text = response.read(8192).decode("utf-8", "replace")
+    except Exception:
+        return None
+    return host if is_bridge_description(text) else None
+
+
+def ssdp_discover(timeout=2.0):
+    """Listen for SSDP advertisements on the local network."""
+    message = "\r\n".join([
+        "M-SEARCH * HTTP/1.1",
+        "HOST: 239.255.255.250:1900",
+        'MAN: "ssdp:discover"',
+        "MX: 1",
+        "ST: ssdp:all",
+        "",
+        "",
+    ]).encode("ascii")
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+    sock.settimeout(timeout)
+    try:
+        sock.sendto(message, ("239.255.255.250", 1900))
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            try:
+                data, _ = sock.recvfrom(65535)
+            except socket.timeout:
+                break
+            for line in data.decode("utf-8", "replace").split("\r\n"):
+                if not line.lower().startswith("location:"):
+                    continue
+                host = parse.urlparse(line.split(":", 1)[1].strip()).hostname
+                if host and probe_description(host):
+                    return host
+    except OSError:
+        return None
+    finally:
+        sock.close()
+    return None
+
+
+def local_subnet():
+    """Best-effort /24 for the interface used to reach the internet."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.connect(("8.8.8.8", 80))
+        address = sock.getsockname()[0]
+    except OSError:
+        return None
+    finally:
+        sock.close()
+    try:
+        return str(ipaddress.ip_network(address + "/24", strict=False))
+    except ValueError:
+        return None
+
+
+def scan_subnet(cidr, timeout=0.35):
+    try:
+        network = ipaddress.ip_network(cidr, strict=False)
+    except ValueError as exc:
+        raise BridgeError("invalid subnet %r: %s" % (cidr, exc))
+    if network.num_addresses > 256:
+        raise BridgeError("subnet must be /24 or smaller")
+    hosts = [str(host) for host in network.hosts()]
+    found = None
+    with ThreadPoolExecutor(max_workers=48) as pool:
+        futures = [pool.submit(probe_description, host, timeout) for host in hosts]
+        for future in as_completed(futures):
+            host = future.result()
+            if host:
+                found = host
+                for pending in futures:
+                    pending.cancel()
+                break
+    return found
+
+
+def find_bridge(config, args, allow_scan):
+    bridge = str(config.get("bridge") or "").strip()
+    if bridge:
+        return bridge
+
+    found = ssdp_discover()
+    if found:
+        config["bridge"] = found
+        save_config(args.config, config)
+        return found
+
+    if allow_scan:
+        subnet = args.subnet or config.get("subnet") or local_subnet()
+        if subnet:
+            found = scan_subnet(subnet)
+            if found:
+                config["bridge"] = found
+                save_config(args.config, config)
+                return found
+    return None
+
+
+def normalize_lights(raw):
+    lights = []
+    for light_id, item in raw.items():
+        if not isinstance(item, dict):
+            continue
+        state = item.get("state") if isinstance(item.get("state"), dict) else {}
+        on = state.get("on") is True
+        bri = state.get("bri")
+        brightness = int(round(float(bri) * 100 / 254)) if isinstance(bri, (int, float)) else 0
+        ct = state.get("ct")
+        temperature = int(ct) if isinstance(ct, (int, float)) and 153 <= ct <= 500 else 366
+        lights.append({
+            "id": str(light_id),
+            "name": str(item.get("name") or ("Light " + str(light_id))),
+            "on": on,
+            "brightness": brightness,
+            "temperature": temperature,
+        })
+    return lights
+
+
+def map_patch(patch):
+    payload = {}
+    if "on" in patch:
+        payload["on"] = bool(patch["on"])
+    if "brightness" in patch:
+        value = max(0.0, min(100.0, float(patch["brightness"])))
+        payload["bri"] = int(round(value * 254 / 100))
+        if "on" not in patch:
+            payload["on"] = True
+    if "temperature" in patch:
+        value = int(round(float(patch["temperature"])))
+        payload["ct"] = max(153, min(500, value))
+        if "on" not in patch:
+            payload["on"] = True
+    if "color" in patch:
+        xy = COLORS.get(str(patch["color"]))
+        if xy:
+            payload["xy"] = xy
+            if "on" not in patch:
+                payload["on"] = True
+    return payload
+
+
+def status_payload(args, config, bridge):
+    key = str(config.get("key") or "").strip()
+    if not key:
+        return {"state": "need_pairing", "bridge": bridge}
+    try:
+        raw = http_json("http://%s/api/%s/lights" % (bridge, key), timeout=args.timeout)
+    except BridgeError as exc:
+        message = str(exc).lower()
+        if "unauthorized" in message or "forbidden" in message:
+            return {
+                "state": "need_pairing",
+                "bridge": bridge,
+                "message": "The saved bridge key was rejected. Press the link button to pair again.",
+            }
+        return {"state": "error", "message": str(exc)}
+    if not isinstance(raw, dict):
+        return {"state": "error", "message": "Unexpected lights response from bridge"}
+    return {"state": "ok", "bridge": bridge, "lights": normalize_lights(raw)}
+
+
+def cmd_status(args):
+    config = load_config(args.config)
+    bridge = find_bridge(config, args, allow_scan=False)
+    if not bridge:
+        return {
+            "state": "need_bridge",
+            "message": "No Hue bridge found. Click Scan network or set 'bridge' in the Hue config file.",
+        }
+    return status_payload(args, config, bridge)
+
+
+def cmd_discover(args):
+    config = load_config(args.config)
+    bridge = find_bridge(config, args, allow_scan=True)
+    if not bridge:
+        return {
+            "state": "need_bridge",
+            "message": "No Hue bridge found. Set 'subnet' in the Hue config file for a remote network.",
+        }
+    return status_payload(args, config, bridge)
+
+
+def cmd_pair(args):
+    config = load_config(args.config)
+    bridge = find_bridge(config, args, allow_scan=True)
+    if not bridge:
+        return {"state": "need_bridge", "message": "No Hue bridge found; cannot pair."}
+
+    devicetype = "ramen-bar#" + socket.gethostname()[:32]
+    deadline = time.monotonic() + args.pair_timeout
+    last_error = "No response from bridge"
+    while time.monotonic() < deadline:
+        try:
+            response = http_json(
+                "http://%s/api" % bridge,
+                method="POST",
+                payload={"devicetype": devicetype},
+                timeout=args.timeout,
+            )
+        except BridgeError as exc:
+            last_error = str(exc)
+            time.sleep(2)
+            continue
+
+        if not isinstance(response, list) or not response:
+            return {"state": "error", "message": "Unexpected pairing response from bridge"}
+        entry = response[0] if isinstance(response[0], dict) else {}
+        success = entry.get("success") if isinstance(entry.get("success"), dict) else {}
+        key = success.get("username")
+        if key:
+            config["bridge"] = bridge
+            config["key"] = str(key)
+            save_config(args.config, config)
+            return status_payload(args, config, bridge)
+
+        failure = entry.get("error") if isinstance(entry.get("error"), dict) else {}
+        if failure.get("type") == 101:
+            last_error = str(failure.get("description") or "link button not pressed")
+            time.sleep(2)
+            continue
+        return {"state": "error", "message": str(failure.get("description") or "Pairing failed")}
+
+    return {"state": "error", "message": "Timed out waiting for the Hue bridge link button (%s)." % last_error}
+
+
+def require_paired(args):
+    config = load_config(args.config)
+    bridge = str(config.get("bridge") or "").strip()
+    key = str(config.get("key") or "").strip()
+    if not bridge or not key:
+        raise BridgeError("Hue bridge is not paired; press the bridge link button first")
+    return config, bridge, key
+
+
+def cmd_set(args):
+    _, bridge, key = require_paired(args)
+    try:
+        patch = json.loads(args.patch)
+    except ValueError as exc:
+        return {"state": "error", "message": "invalid update: %s" % exc}
+    if not isinstance(patch, dict):
+        return {"state": "error", "message": "invalid update: expected a JSON object"}
+    payload = map_patch(patch)
+    if not payload:
+        return {"state": "error", "message": "empty update"}
+    light_id = parse.quote(str(args.light_id), safe="")
+    try:
+        http_json("http://%s/api/%s/lights/%s/state" % (bridge, key, light_id),
+                  method="PUT", payload=payload, timeout=args.timeout)
+    except BridgeError as exc:
+        return {"state": "error", "message": str(exc)}
+    return {"state": "ok"}
+
+
+def cmd_set_all(args):
+    _, bridge, key = require_paired(args)
+    try:
+        patch = json.loads(args.patch)
+    except ValueError as exc:
+        return {"state": "error", "message": "invalid update: %s" % exc}
+    if not isinstance(patch, dict):
+        return {"state": "error", "message": "invalid update: expected a JSON object"}
+    payload = map_patch(patch)
+    if not payload:
+        return {"state": "error", "message": "empty update"}
+    base = "http://%s/api/%s/lights" % (bridge, key)
+    try:
+        lights = http_json(base, timeout=args.timeout)
+        for light_id in lights if isinstance(lights, dict) else []:
+            url = "%s/%s/state" % (base, parse.quote(str(light_id), safe=""))
+            http_json(url, method="PUT", payload=payload, timeout=args.timeout)
+    except BridgeError as exc:
+        return {"state": "error", "message": str(exc)}
+    return {"state": "ok"}
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", default=default_config_path(), help="path to the local Hue config file")
+    parser.add_argument("--subnet", default=None, help="CIDR to scan when discovering a remote bridge")
+    parser.add_argument("--timeout", type=float, default=4.0, help="per-request timeout in seconds")
+    parser.add_argument("--pair-timeout", type=float, default=75.0, help="seconds to wait for the link button")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="report bridge state and lights")
+    commands.add_parser("discover", help="find a bridge on the local network or --subnet")
+    commands.add_parser("pair", help="wait for the link button and save the app key")
+    set_parser = commands.add_parser("set", help="update one light")
+    set_parser.add_argument("light_id")
+    set_parser.add_argument("patch")
+    all_parser = commands.add_parser("set-all", help="update all lights")
+    all_parser.add_argument("patch")
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
+    handlers = {
+        "status": cmd_status,
+        "discover": cmd_discover,
+        "pair": cmd_pair,
+        "set": cmd_set,
+        "set-all": cmd_set_all,
+    }
+    try:
+        result = handlers[args.command](args)
+    except BridgeError as exc:
+        result = {"state": "error", "message": str(exc)}
+    except Exception as exc:  # keep the QML side alive on unexpected adapter errors
+        result = {"state": "error", "message": "adapter error: %s" % exc}
+    print(json.dumps(result, separators=(",", ":")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

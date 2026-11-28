@@ -5,9 +5,10 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Hue light controls for the bar. Mirrors ~/bin/hue-tui.sh without the terminal:
-// the icon reads state from `openhue get light --json`, and the popup issues
-// `openhue set light ...` directly.
+// Hue light controls for the bar. The bundled `hue-bridge` adapter speaks to
+// the local Hue bridge directly; no third-party CLI or package is required.
+// The icon reads state via `hue-bridge status` and the popup sends updates
+// through `hue-bridge set` / `hue-bridge set-all`.
 Item {
   id: root
 
@@ -20,14 +21,34 @@ Item {
   property bool installed: false
   property bool available: false
   property bool loaded: false
+  property bool pairing: false
+  property string phase: "loading"
+  property string bridge: ""
+  property string message: ""
   property bool refreshPending: false
   property string lastResponse: ""
+  property string lastPairResponse: ""
+  property int pairSecondsLeft: 0
 
-  // Absent openhue means this opt-in module contributes nothing to the bar.
-  // A present-but-unreachable bridge keeps a dimmed icon with an explanation.
+  // Hide only when the adapter itself is missing. A bridge that is present but
+  // unpaired keeps a dimmed icon so the popup can guide the user through it.
   visible: root.installed
 
   readonly property string icon: "󰚵"
+  readonly property string home: Quickshell.env("HOME") || ""
+  readonly property string adapterPath: {
+    var value = root.settings && root.settings.adapter ? String(root.settings.adapter) : ""
+    if (!value) value = root.home + "/.config/omarchy/bar/modules/hue-bridge"
+    return value.replace(/^~\//, root.home + "/")
+  }
+  readonly property string configPath: {
+    var value = root.settings && root.settings.config ? String(root.settings.config) : ""
+    if (!value) value = root.home + "/.config/ramen-bar/hue.json"
+    return value.replace(/^~\//, root.home + "/")
+  }
+  readonly property string subnet: root.settings && root.settings.subnet
+    ? String(root.settings.subnet) : ""
+
   readonly property int totalCount: lights.length
   readonly property int onCount: {
     var count = 0
@@ -58,38 +79,92 @@ Item {
     popup.open = false
   }
 
-  function parseLights(raw) {
-    var data = JSON.parse(raw)
-    if (!Array.isArray(data)) throw new Error("unexpected Hue response")
-
-    var parsed = []
-    for (var i = 0; i < data.length; i++) {
-      var entry = data[i] || {}
-      var hue = entry.HueData || {}
-      var on = hue.on && typeof hue.on.on === "boolean" ? hue.on.on : false
-      var brightness = hue.dimming && typeof hue.dimming.brightness === "number"
-        ? hue.dimming.brightness : 0
-      var temperature = hue.color_temperature && typeof hue.color_temperature.mirek === "number"
-        ? hue.color_temperature.mirek : 366
-
-      parsed.push({
-        id: entry.Id || "",
-        name: entry.Name || ("Light " + (i + 1)),
-        on: on,
-        brightness: brightness,
-        temperature: temperature
-      })
-    }
-    return parsed
+  function adapterArgs(parts) {
+    var args = [root.adapterPath, "--config", root.configPath]
+    if (root.subnet) args = args.concat(["--subnet", root.subnet])
+    return args.concat(parts)
   }
 
-  function refresh() {
+  function shellCommand(parts) {
+    return root.adapterArgs(parts).map(function(part) {
+      return Util.shellQuote(String(part))
+    }).join(" ")
+  }
+
+  function refresh(manual) {
+    if (manual !== true && (root.pairing || root.phase === "need_bridge")) return
     if (stateProc.running) {
       root.refreshPending = true
       return
     }
     root.lastResponse = ""
+    stateProc.command = ["bash", "-lc", root.shellCommand(["status"])]
     stateProc.running = true
+  }
+
+  function discover() {
+    if (stateProc.running) {
+      root.refreshPending = true
+      return
+    }
+    root.lastResponse = ""
+    stateProc.command = ["bash", "-lc", root.shellCommand(["discover"])]
+    stateProc.running = true
+  }
+
+  function applyStatus(raw, allowPair) {
+    var data
+    try {
+      data = JSON.parse(raw)
+    } catch (error) {
+      root.phase = "error"
+      root.message = "Could not read the Hue adapter response."
+      root.available = false
+      root.loaded = true
+      return
+    }
+
+    var state = data.state || "error"
+    root.loaded = true
+    root.bridge = data.bridge || ""
+
+    if (state === "ok") {
+      root.phase = "ready"
+      root.lights = Array.isArray(data.lights) ? data.lights : []
+      root.available = true
+      root.message = ""
+    } else if (state === "need_pairing") {
+      root.phase = "pairing"
+      root.available = false
+      root.message = data.message || ""
+      if (allowPair !== false) root.startPair()
+    } else if (state === "need_bridge") {
+      root.phase = "need_bridge"
+      root.available = false
+      root.message = data.message || "No Hue bridge found."
+    } else {
+      root.phase = "error"
+      root.available = false
+      root.message = data.message || "Hue bridge error."
+    }
+  }
+
+  function startPair() {
+    if (pairProc.running) return
+    root.pairing = true
+    root.pairSecondsLeft = 75
+    root.lastPairResponse = ""
+    pairProc.command = ["bash", "-lc", root.shellCommand(["pair"])]
+    pairProc.running = true
+    pairCountdown.start()
+  }
+
+  function cancelPair() {
+    pairProc.running = false
+    pairCountdown.stop()
+    root.pairing = false
+    root.phase = "error"
+    root.message = "Pairing cancelled. Press Refresh to try again."
   }
 
   function patchLight(id, patch) {
@@ -108,39 +183,43 @@ Item {
     root.lights = next
   }
 
-  function command(parts, patchId, patch) {
-    if (!parts || parts.length === 0 || !root.available) return
-    // Wrap in bash so a missing openhue binary still produces an exit code
-    // instead of QProcess silently failing to start.
-    var shellCommand = parts.map(function(part) {
-      return Util.shellQuote(String(part))
-    }).join(" ")
-    Util.execDetached(shellCommand)
-    if (patchId) root.patchLight(patchId, patch || {})
+  function command(id, patch) {
+    if (!id || !root.available) return
+    Util.execDetached(root.shellCommand(["set", id, JSON.stringify(patch)]))
+    root.patchLight(id, patch)
     afterCommandTimer.restart()
   }
 
-  function setLight(light, args, patch) {
+  function setLight(light, patch) {
     if (!light || !light.id) return
-    root.command(["openhue", "set", "light", light.id].concat(args), light.id, patch)
+    root.command(light.id, patch)
   }
 
   function setAll(on) {
-    var ids = []
+    if (!root.available) return
+    Util.execDetached(root.shellCommand(["set-all", JSON.stringify({ on: on })]))
     for (var i = 0; i < root.lights.length; i++) {
-      if (root.lights[i].id) ids.push(root.lights[i].id)
+      root.patchLight(root.lights[i].id, { on: on })
     }
-    if (ids.length === 0) return
-
-    var args = on ? ["--on"] : ["--off"]
-    root.command(["openhue", "set", "light"].concat(ids, args))
-    for (var j = 0; j < root.lights.length; j++) {
-      root.patchLight(root.lights[j].id, { on: on })
-    }
+    afterCommandTimer.restart()
   }
 
   function toggleExpanded(id) {
     root.expandedLightId = root.expandedLightId === id ? "" : id
+  }
+
+  function statusText() {
+    if (root.phase === "loading") return "Looking for a Hue bridge…"
+    if (root.phase === "pairing") {
+      return "Press the link button on " + (root.bridge || "your Hue bridge")
+        + "… " + root.pairSecondsLeft + "s left"
+    }
+    if (root.phase === "need_bridge") {
+      return root.message || "No Hue bridge found. Scan the network or set 'bridge' in the Hue config."
+    }
+    if (root.phase === "error") return root.message || "Hue bridge error."
+    if (root.phase === "ready" && root.lights.length === 0) return "No lights found on this bridge."
+    return ""
   }
 
   Timer {
@@ -149,21 +228,30 @@ Item {
     running: true
     repeat: true
     triggeredOnStart: true
-    onTriggered: root.refresh()
+    onTriggered: root.refresh(false)
   }
 
   Timer {
     id: afterCommandTimer
     interval: 700
-    onTriggered: root.refresh()
+    onTriggered: root.refresh(false)
+  }
+
+  Timer {
+    id: pairCountdown
+    interval: 1000
+    repeat: true
+    onTriggered: {
+      root.pairSecondsLeft = Math.max(0, root.pairSecondsLeft - 1)
+      if (root.pairSecondsLeft === 0) pairCountdown.stop()
+    }
   }
 
   Process {
     id: stateProc
-    // bash -c makes a missing binary observable as exit 127. A bare
-    // ["openhue", ...] would fail at QProcess start and onExited would never
-    // fire, leaving the widget stuck in its loading state.
-    command: ["bash", "-lc", "openhue get light --json"]
+    // bash -c makes a missing adapter observable as exit 127 instead of
+    // failing at QProcess start, which would never emit onExited.
+    command: ["bash", "-lc", "true"]
 
     stdout: StdioCollector {
       waitForEnd: true
@@ -171,27 +259,48 @@ Item {
     }
 
     onExited: function(exitCode) {
-      // bash -lc reports a missing openhue binary as 127. Hide the module in
-      // that case so a machine without the AUR dependency sees no dead icon.
       root.installed = exitCode !== 127
-
-      if (exitCode === 0) {
-        try {
-          root.lights = root.parseLights(root.lastResponse)
-          root.available = true
-        } catch (error) {
-          root.available = false
-          console.warn("Hue: could not parse openhue output: " + error)
-        }
-      } else {
+      if (!root.installed) {
+        root.phase = "error"
+        root.message = "Hue adapter not found. Install widgets/hue-bridge beside hue.qml."
         root.available = false
+        root.loaded = true
+        return
       }
-      root.loaded = true
-
+      if (exitCode !== 0) {
+        root.phase = "error"
+        root.message = "Hue adapter failed."
+        root.available = false
+        root.loaded = true
+      } else {
+        root.applyStatus(root.lastResponse, true)
+      }
       if (root.refreshPending) {
         root.refreshPending = false
-        Qt.callLater(root.refresh)
+        Qt.callLater(function() { root.refresh(false) })
       }
+    }
+  }
+
+  Process {
+    id: pairProc
+    command: ["bash", "-lc", "true"]
+
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.lastPairResponse = text
+    }
+
+    onExited: function(exitCode) {
+      pairCountdown.stop()
+      root.pairing = false
+      if (exitCode !== 0) {
+        root.phase = "error"
+        root.message = "Hue pairing failed."
+        root.loaded = true
+        return
+      }
+      root.applyStatus(root.lastPairResponse, false)
     }
   }
 
@@ -204,16 +313,18 @@ Item {
     active: false
     useActiveColor: false
     foreground: root.bar ? root.bar.foreground : Commons.Color.foreground
-    dimmed: !root.available
-    tooltipText: root.loaded && root.available
-      ? "Hue lights (" + root.onCount + "/" + root.totalCount + " on)"
-      : "Hue lights unavailable"
+    dimmed: root.phase !== "ready"
+    tooltipText: {
+      if (root.phase === "ready") return "Hue lights (" + root.onCount + "/" + root.totalCount + " on)"
+      if (root.phase === "pairing") return "Press the Hue bridge link button"
+      return "Hue lights setup required"
+    }
 
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.LeftButton) {
         popup.open = !popup.open
       } else if (mouseButton === Qt.MiddleButton || mouseButton === Qt.RightButton) {
-        root.refresh()
+        root.refresh(true)
       }
     }
   }
@@ -226,9 +337,9 @@ Item {
     triggerMode: "click"
     padding: Style.space(8)
     contentWidth: fittedContentWidth(Style.space(360))
-    contentHeight: fittedContentHeight(Math.min(pane.implicitHeight, Style.space(520)))
+    contentHeight: fittedContentHeight(Math.min(pane.implicitHeight, Style.space(560)))
 
-    onOpenChanged: if (popup.open) root.refresh()
+    onOpenChanged: if (popup.open) root.refresh(true)
 
     Column {
       id: pane
@@ -302,21 +413,61 @@ Item {
           iconSize: Style.font.bodySmall
           horizontalPadding: Style.space(5)
           verticalPadding: Style.space(3)
-          onClicked: root.refresh()
+          onClicked: root.refresh(true)
         }
       }
 
       Text {
         id: statusLine
         width: parent.width
-        visible: !root.loaded || !root.available
-        text: !root.loaded
-          ? "Reading Hue lights…"
-          : "openhue is unavailable or the bridge is unreachable."
+        text: root.statusText()
+        visible: text !== ""
         color: Qt.darker(Commons.Color.foreground, 1.35)
         font.family: root.bar ? root.bar.fontFamily : Style.font.family
         font.pixelSize: Style.font.caption
         wrapMode: Text.WordWrap
+      }
+
+      Row {
+        id: setupRow
+        width: parent.width
+        spacing: Style.space(6)
+        visible: root.phase !== "ready"
+
+        Button {
+          text: "Scan network"
+          visible: root.phase === "need_bridge"
+          enabled: !stateProc.running
+          foreground: root.bar ? root.bar.foreground : Commons.Color.foreground
+          fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+          fontSize: Style.font.bodySmall
+          horizontalPadding: Style.space(6)
+          verticalPadding: Style.space(3)
+          onClicked: root.discover()
+        }
+
+        Button {
+          text: "Cancel"
+          visible: root.pairing
+          foreground: root.bar ? root.bar.foreground : Commons.Color.foreground
+          fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+          fontSize: Style.font.bodySmall
+          horizontalPadding: Style.space(6)
+          verticalPadding: Style.space(3)
+          onClicked: root.cancelPair()
+        }
+
+        Button {
+          text: "Retry"
+          visible: root.phase === "error"
+          enabled: !stateProc.running
+          foreground: root.bar ? root.bar.foreground : Commons.Color.foreground
+          fontFamily: root.bar ? root.bar.fontFamily : Style.font.family
+          fontSize: Style.font.bodySmall
+          horizontalPadding: Style.space(6)
+          verticalPadding: Style.space(3)
+          onClicked: root.refresh(true)
+        }
       }
 
       Flickable {
@@ -380,9 +531,7 @@ Item {
           checked: row.light.on
           foreground: root.bar ? root.bar.foreground : Commons.Color.foreground
           accent: Commons.Color.accent
-          onToggled: root.setLight(row.light,
-            row.light.on ? ["--off"] : ["--on"],
-            { on: !row.light.on })
+          onToggled: root.setLight(row.light, { on: !row.light.on })
         }
 
         Button {
@@ -448,8 +597,7 @@ Item {
           integer: true
           value: row.light.brightness
           onReleased: function(value) {
-            root.setLight(row.light, ["--on", "-b", String(Math.round(value))],
-              { on: true, brightness: Math.round(value) })
+            root.setLight(row.light, { on: true, brightness: Math.round(value) })
           }
         }
 
@@ -470,8 +618,7 @@ Item {
           integer: true
           value: row.light.temperature
           onReleased: function(value) {
-            root.setLight(row.light, ["--on", "-t", String(Math.round(value))],
-              { on: true, temperature: Math.round(value) })
+            root.setLight(row.light, { on: true, temperature: Math.round(value) })
           }
         }
 
@@ -499,7 +646,7 @@ Item {
               fontSize: Style.font.caption
               horizontalPadding: Style.space(4)
               verticalPadding: Style.space(3)
-              onClicked: root.setLight(row.light, ["--on", "-c", modelData.key], { on: true })
+              onClicked: root.setLight(row.light, { on: true, color: modelData.key })
             }
           }
         }

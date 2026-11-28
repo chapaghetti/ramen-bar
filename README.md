@@ -287,27 +287,69 @@ Then create `~/.config/omarchy/bar/modules/gpu.qml`. If you want to store it els
 
 ### Hue lights module
 
-`widgets/Hue.qml` is an opt-in custom module for Philips Hue via `openhue`
-(AUR). It adds a clickable lamp icon to the bar with a popup beneath it for
-toggling lights, setting brightness and warmth, picking named colors, and
-switching all lights on or off. Left-click opens the popup; right-click or
-middle-click refreshes bridge state.
+`widgets/Hue.qml` is an opt-in custom module for Philips Hue. It adds a
+clickable lamp icon to the bar with a popup beneath it for toggling lights,
+setting brightness and warmth, picking named colors, and switching all lights
+on or off. Left-click opens the popup; right-click or middle-click refreshes
+bridge state.
 
-The module is deliberately **not** enabled in the portable `shell.json`, so
-installing ramen-bar without `openhue` changes nothing. If `openhue` is missing,
-the icon hides itself. If `openhue` is installed but the bridge is unreachable,
-the icon dims and reports "Hue lights unavailable" in its tooltip and popup.
+The module uses the bundled `widgets/hue-bridge` adapter, which talks directly
+to the Hue bridge's local HTTP API using only the Python 3 standard library.
+There is **no AUR package, third-party CLI, cloud account, or API key in this
+repository**. The module is not enabled in the portable `shell.json`, so
+installing ramen-bar changes nothing for users without Hue lights. If the
+adapter script is missing, the icon hides itself.
 
-To opt in, install the dependency and copy the module:
+To opt in, copy the module and its adapter next to each other:
 
 ```sh
-yay -S openhue
 cp widgets/Hue.qml ~/.config/omarchy/bar/modules/hue.qml
+cp widgets/hue-bridge ~/.config/omarchy/bar/modules/hue-bridge
+chmod +x ~/.config/omarchy/bar/modules/hue-bridge
 ```
 
 Then add `{ "id": "hue", "type": "qml" }` to a section of `bar.layout` in
 `~/.config/omarchy/shell.json` and reload the shell. A separate keybind such as
 `~/bin/hue-tui.sh` is unaffected if you keep one.
+
+#### Pairing and configuration
+
+On first run the icon dims and the popup asks you to press the physical link
+button on your Hue bridge. Pairing starts automatically and waits up to 75
+seconds; once the button is pressed, the application key is saved to
+`~/.config/ramen-bar/hue.json` with `0600` permissions. That file is local only
+and must never be committed.
+
+Bridge discovery tries SSDP, then a scan of the local `/24`. If your bridge is
+on another reachable network, use the popup's **Scan network** button after
+setting a subnet override:
+
+```json
+// ~/.config/ramen-bar/hue.json
+{
+  "bridge": "192.168.1.50",
+  "key": "<obtained by pressing the link button>",
+  "subnet": "192.168.2.0/24"
+}
+```
+
+`bridge` and `subnet` may both be omitted; `subnet` is only needed for a remote
+network. All three values can alternatively be supplied as module settings in
+`shell.json`:
+
+```json
+{
+  "id": "hue",
+  "type": "qml",
+  "adapter": "~/.config/omarchy/bar/modules/hue-bridge",
+  "config": "~/.config/ramen-bar/hue.json",
+  "subnet": "192.168.2.0/24"
+}
+```
+
+The adapter uses Hue's local v1 REST API. It is legacy but still supported on
+current bridges, and it avoids the certificate setup required by the newer v2
+API.
 
 Custom QML modules should be an `Item` with `implicitWidth` and `implicitHeight`. They may optionally define these properties, which the bar fills after loading:
 
