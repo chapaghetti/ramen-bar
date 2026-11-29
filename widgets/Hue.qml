@@ -510,7 +510,10 @@ Item {
     property bool expanded: root.expandedLightId === row.light.id
 
     width: lightColumn.width
-    height: content.implicitHeight + Style.space(4)
+    // `content` is inset by Style.space(6) at the top and bottom. Account for
+    // both insets so the capsule contains the toggle's hover ring and centers
+    // the track vertically.
+    height: content.implicitHeight + Style.space(12)
     implicitHeight: height
 
     BorderSurface {
@@ -540,6 +543,20 @@ Item {
           foreground: root.bar ? root.bar.foreground : Commons.Color.foreground
           accent: Commons.Color.accent
           onToggled: root.setLight(row.light, { on: !row.light.on })
+
+          // ToggleSwitch's own selected fill is only ~18% opaque. Paint a
+          // stronger accent layer behind its track while the light is on.
+          // Keeping `foreground` as the text color preserves knob contrast.
+          Rectangle {
+            z: -1
+            anchors.centerIn: parent
+            width: toggle.trackWidth
+            height: toggle.trackHeight
+            radius: toggle.rounded ? height / 2 : 0
+            color: Qt.alpha(Commons.Color.accent, 0.6)
+            opacity: toggle.checked ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
+          }
         }
 
         Button {
