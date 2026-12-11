@@ -86,10 +86,10 @@ which it moves exactly like the rest.
 ### Bundled widgets
 
 Ramen Bar does not rely on extra plugins for its look. Workspaces, tray,
-indicators, and power are **bundled inside this plugin** (`widgets/bundle/`)
-and always render their Ramen variants no matter which widget id a layout
-references — `omarchy.workspaces`, `acme.workspaces`, or anything else with
-the same suffix:
+indicators, power, and the optional dictionary are **bundled inside this
+plugin** (`widgets/bundle/`) and always render their Ramen variants no matter
+which widget id a layout references — `omarchy.workspaces`,
+`acme.workspaces`, or anything else with the same suffix:
 
 | Family | Ramen variant |
 |--------|---------------|
@@ -98,6 +98,7 @@ the same suffix:
 | `tray` | drawer that reveals **inward** (away from the bar edge) |
 | `indicators` | red-accented indicator theme |
 | `power` | warm battery colors with percentage emphasized |
+| `dictionary` | opt-in English dictionary card over a fixed HTTPS endpoint |
 
 Because the override is keyed on the widget's dot-suffix, these work on the
 stock first-party widgets, on any clones you have installed, and on a fresh
@@ -108,8 +109,8 @@ other interactive widgets keep using their normal installed versions.
 
 The bar adoption covers the bar subtree and the bundled widgets cover the
 custom look. To also restore your idle lock/screensaver timers, apply the
-plugin's own `shell.json` capture, which references only stock `omarchy.*`
-widgets and the plugin's own `scripts/`:
+plugin's own `shell.json` capture, which references stock `omarchy.*` widgets,
+the plugin's own `scripts/`, and the opt-in bundled dictionary:
 
 ```bash
 cp ~/.config/omarchy/plugins/ramen.bar/shell.json ~/.config/omarchy/shell.json
@@ -122,7 +123,7 @@ but this plugin installed.
 - `manifest.json` declares the plugin (`id: ramen.bar`, `kind: bar`) and points at `Bar.qml` as the entry point.
 - `Bar.qml` is the bar engine (a modified fork of the Omarchy bar); it also injects the bundled widgets and the system utilization readouts.
 - `scripts/` holds the disk/memory/CPU utilization exec scripts baked into the bar.
-- `widgets/bundle/` holds the customized workspaces/tray/indicators/power widget sources.
+- `widgets/bundle/` holds the customized workspaces/tray/indicators/power widget sources and the optional dictionary widget.
 - The bar receives its config from the host shell as a `barConfig` property; the host loads it from `~/.config/omarchy/shell.json`.
 
 ## System utilization widgets
@@ -284,6 +285,53 @@ QML module:
 ```
 
 Then create `~/.config/omarchy/bar/modules/gpu.qml`. If you want to store it elsewhere, add a `source` path.
+
+### Dictionary widget (bundled, opt-in)
+
+`widgets/bundle/dictionary/` is an optional English dictionary widget that
+ships **inside this plugin**, alongside the other bundled families. It is
+resolved by dot-suffix: any layout id whose suffix is `dictionary`, such as
+`nugget.dictionary`, renders the Ramen copy. Nothing extra needs installing,
+and it is **not** in the adopted layout, so a fresh install is unchanged.
+
+To turn it on, add the widget to a section of `bar.layout` in
+`~/.config/omarchy/shell.json`:
+
+```json
+"right": [
+  { "id": "nugget.dictionary" }
+]
+```
+
+Then restart the shell. `omarchy bar set nugget.dictionary icon book-search`
+and the other per-widget commands work once the entry exists. Click the icon
+to open a small search card: type a word and press Enter. A pencil in the
+card's top-right corner reveals the glyph row that picks the bar icon; the
+choice is saved as the widget's `icon` option. There is no shell command, no
+`curl`/`dict` process, no AUR package, and no API key involved.
+
+The repository's portable `shell.json` capture includes the widget, so copying
+that file is another way to opt in.
+
+The same folder can be installed on the stock Omarchy bar as a standalone
+plugin. `omarchy plugin add` installs one plugin per repository from the root
+manifest, so copy the subfolder instead:
+
+```sh
+cp -r ~/.config/omarchy/plugins/ramen.bar/widgets/bundle/dictionary \
+  ~/.config/omarchy/plugins/nugget.dictionary
+omarchy plugin validate ~/.config/omarchy/plugins/nugget.dictionary
+omarchy plugin enable nugget.dictionary --section right
+```
+
+A hotkey can summon the card directly:
+
+```sh
+omarchy-shell nugget.dictionary lookup serendipity
+```
+
+See `widgets/bundle/dictionary/README.md` for its security model, icon names,
+IPC verbs, and tests.
 
 ### Hue lights module
 

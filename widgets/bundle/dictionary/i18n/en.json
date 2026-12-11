@@ -1,0 +1,18 @@
+{
+  "dictionary.tooltip": "Look up a word",
+  "dictionary.title": "Dictionary",
+  "dictionary.placeholder": "Type a word and press Enter",
+  "dictionary.loading": "Looking up “%1”…",
+  "dictionary.source": "Definitions from dictionaryapi.dev",
+  "dictionary.icon": "Bar icon",
+  "dictionary.customize": "Change bar icon",
+  "dictionary.error.empty": "Type a word first.",
+  "dictionary.error.toolong": "That word is too long (64 characters max).",
+  "dictionary.error.invalid": "Use a word, not a URL or control characters.",
+  "dictionary.error.notfound": "No definition found for “%1”.",
+  "dictionary.error.network": "Could not reach the dictionary. Check your connection.",
+  "dictionary.error.timeout": "The lookup timed out. Try again.",
+  "dictionary.error.server": "The dictionary service returned an error.",
+  "dictionary.error.malformed": "The dictionary returned an unexpected response.",
+  "dictionary.error.toolarge": "The dictionary response was too large."
+}

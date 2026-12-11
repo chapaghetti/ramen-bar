@@ -53,12 +53,15 @@ Item {
   // layout references, these render instead of the built-in ones. Each entry is
   // matched by the widget's dot-suffix, so a layout referencing omarchy.workspaces
   // or any other vendor's workspaces id resolves to the bundled component.
+  // The dictionary is bundled too, but no layout gets it by default: a layout
+  // must mention an id whose suffix is "dictionary", e.g. nugget.dictionary.
   property var bundledWidgetFamilies: [
     { key: "menu", file: "widgets/bundle/menu/BarWidget.qml" },
     { key: "workspaces", file: "widgets/bundle/workspaces/Workspaces.qml" },
     { key: "tray", file: "widgets/bundle/tray/Tray.qml" },
     { key: "indicators", file: "widgets/bundle/indicators/Indicators.qml" },
-    { key: "power", file: "widgets/bundle/power/Panel.qml" }
+    { key: "power", file: "widgets/bundle/power/Panel.qml" },
+    { key: "dictionary", file: "widgets/bundle/dictionary/BarWidget.qml" }
   ]
   // Populated by loadBundledWidgets as the components reach Ready. Reassigning
   // the object (new identity) re-evaluates every slot's registryComponent.
@@ -356,6 +359,12 @@ Timer {
       // Only the trusted built-in bar receives ShellRoot and can request a
       // service-capable facade for the widget it is instantiating.
       pluginShell = root.shell.pluginShellForId(moduleName)
+      // A bundled widget has no manifest of its own, so there is no scoped
+      // plugin shell to find. Hand it the same narrow entry facade a bar uses
+      // for a hosted widget, limited to its own layout entry, so per-widget
+      // settings (the dictionary icon, for one) still persist.
+      if (!pluginShell && typeof root.shell.pluginShellForBarEntry === "function")
+        pluginShell = root.shell.pluginShellForBarEntry(key, moduleName)
     } else if (root.shell && typeof root.shell.pluginShellForBarEntry === "function") {
       // Replacement bars receive a service-less entry facade. Giving an
       // untrusted bar a generic facade factory would let it retrieve another

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "nugget.dictionary",
+  "name": "Dictionary",
+  "version": "1.0.0",
+  "author": "nugget",
+  "description": "Look up English definitions in a hardened popup over HTTPS",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Dictionary",
+    "description": "Look up English definitions",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
