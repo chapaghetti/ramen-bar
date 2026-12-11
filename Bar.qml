@@ -53,15 +53,17 @@ Item {
   // layout references, these render instead of the built-in ones. Each entry is
   // matched by the widget's dot-suffix, so a layout referencing omarchy.workspaces
   // or any other vendor's workspaces id resolves to the bundled component.
-  // The dictionary is bundled too, but no layout gets it by default: a layout
-  // must mention an id whose suffix is "dictionary", e.g. nugget.dictionary.
+  // The dictionary/CVE widgets are bundled too, but no layout gets them by
+  // default: a layout must mention an id whose suffix matches, e.g.
+  // nugget.dictionary or nugget.cve.
   property var bundledWidgetFamilies: [
     { key: "menu", file: "widgets/bundle/menu/BarWidget.qml" },
     { key: "workspaces", file: "widgets/bundle/workspaces/Workspaces.qml" },
     { key: "tray", file: "widgets/bundle/tray/Tray.qml" },
     { key: "indicators", file: "widgets/bundle/indicators/Indicators.qml" },
     { key: "power", file: "widgets/bundle/power/Panel.qml" },
-    { key: "dictionary", file: "widgets/bundle/dictionary/BarWidget.qml" }
+    { key: "dictionary", file: "widgets/bundle/dictionary/BarWidget.qml" },
+    { key: "cve", file: "widgets/bundle/cve/BarWidget.qml" }
   ]
   // Populated by loadBundledWidgets as the components reach Ready. Reassigning
   // the object (new identity) re-evaluates every slot's registryComponent.

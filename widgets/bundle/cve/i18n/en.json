@@ -1,0 +1,17 @@
+{
+  "cve.tooltip": "CVE and security advisories",
+  "cve.title": "Security advisories",
+  "cve.refresh": "Refresh",
+  "cve.markSeen": "Mark seen",
+  "cve.loading": "Loading advisories…",
+  "cve.empty": "No advisories loaded yet.",
+  "cve.error": "Could not load advisories.",
+  "cve.updated": "Updated %1",
+  "cve.cached": "cached",
+  "cve.stale": "stale",
+  "cve.new": "%1 new",
+  "cve.nonew": "No new items",
+  "cve.sourceError": "%1: %2",
+  "cve.open": "Open",
+  "cve.sources": "Sources: CISA KEV, Arch, Microsoft MSRC, Ubuntu"
+}
