@@ -22,7 +22,9 @@ cache:
 - Bar icon shows a badge when there are new (unseen) items.
 - Left click: open popup (and refresh if stale).
 - Right click: force refresh.
-- "Mark seen" clears the new-item state.
+- "Mark all seen" clears the new-item state for all currently loaded items.
+- Right-click an item to toggle seen/unseen (left-click opens the advisory).
+- "Hide info" hides the tip/sources footer.
 - Clicking an item opens its HTTPS URL via `Qt.openUrlExternally`.
 
 All remote text is rendered as plain text.

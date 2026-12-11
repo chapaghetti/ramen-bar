@@ -2,7 +2,7 @@
   "cve.tooltip": "CVE and security advisories",
   "cve.title": "Security advisories",
   "cve.refresh": "Refresh",
-  "cve.markSeen": "Mark seen",
+  "cve.markSeen": "Mark all seen",
   "cve.loading": "Loading advisories…",
   "cve.empty": "No advisories loaded yet.",
   "cve.error": "Could not load advisories.",
@@ -18,5 +18,8 @@
   "cve.filter.windows": "Windows",
   "cve.filter.multi": "Multi-OS",
   "cve.emptyFilter": "No advisories for this OS filter.",
-  "cve.sources": "Sources: CISA KEV, Arch, Microsoft MSRC, Ubuntu (ordered by severity)"
+  "cve.sources": "Sources: CISA KEV, Arch, Microsoft MSRC, Ubuntu (ordered by severity)",
+  "cve.markOneHint": "Tip: right-click an item to mark it seen/unseen. Left-click opens it.",
+  "cve.hideInfo": "Hide info",
+  "cve.showInfo": "Show info"
 }

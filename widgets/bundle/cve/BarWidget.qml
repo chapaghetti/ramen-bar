@@ -29,6 +29,7 @@ BarWidget {
   property bool cached: false
   property bool stale: false
   property string osFilter: "all" // all | linux | windows | multi
+  property bool showMeta: true
 
   readonly property bool opened: popupOpen
   readonly property string iconGlyph: "\u{F0483}" // md-shield_alert_outline
@@ -77,6 +78,24 @@ BarWidget {
     if (refreshProc.running || markProc.running) return
     loading = true
     markProc.command = ["python3", root.scriptPath, "--mark-seen"]
+    markProc.running = false
+    markProc.running = true
+  }
+
+  function markOne(item) {
+    if (!item || !item.id) return
+    if (refreshProc.running || markProc.running) return
+    loading = true
+    markProc.command = ["python3", root.scriptPath, "--mark-id", String(item.id)]
+    markProc.running = false
+    markProc.running = true
+  }
+
+  function unmarkOne(item) {
+    if (!item || !item.id) return
+    if (refreshProc.running || markProc.running) return
+    loading = true
+    markProc.command = ["python3", root.scriptPath, "--unmark-id", String(item.id)]
     markProc.running = false
     markProc.running = true
   }
@@ -192,7 +211,7 @@ BarWidget {
         spacing: Style.space(8)
 
         Text {
-          width: Math.max(0, parent.width - actionsRow.implicitWidth - Style.space(8))
+          width: Math.max(0, parent.width - actionsRow.implicitWidth - Style.space(6))
           textFormat: Text.PlainText
           text: strings.t("cve.title")
           color: Commons.Color.popups.text
@@ -204,8 +223,17 @@ BarWidget {
 
         Row {
           id: actionsRow
-          spacing: Style.space(6)
+          spacing: Style.space(4)
 
+          Button {
+            iconText: "󰋽"
+            iconSize: Style.font.body
+            foreground: Commons.Color.popups.text
+            horizontalPadding: Style.space(6)
+            verticalPadding: Style.space(4)
+            tooltipText: root.showMeta ? strings.t("cve.hideInfo") : strings.t("cve.showInfo")
+            onClicked: root.showMeta = !root.showMeta
+          }
           Button {
             text: strings.t("cve.markSeen")
             horizontalPadding: Style.space(8)
@@ -213,9 +241,12 @@ BarWidget {
             onClicked: root.markSeen()
           }
           Button {
-            text: strings.t("cve.refresh")
-            horizontalPadding: Style.space(8)
+            iconText: "󰑐"
+            iconSize: Style.font.body
+            foreground: Commons.Color.popups.text
+            horizontalPadding: Style.space(6)
             verticalPadding: Style.space(4)
+            tooltipText: strings.t("cve.refresh")
             onClicked: root.refresh(true)
           }
         }
@@ -327,6 +358,7 @@ BarWidget {
             anchors.verticalCenter: parent.verticalCenter
             anchors.margins: Style.space(6)
             spacing: Style.space(2)
+            opacity: modelData.isNew === true ? 1.0 : 0.5
 
             Row {
               width: parent.width
@@ -395,9 +427,16 @@ BarWidget {
             id: rowMouse
             anchors.fill: parent
             hoverEnabled: true
+            acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
             cursorShape: modelData.url ? Qt.PointingHandCursor : Qt.ArrowCursor
-            onClicked: {
-              if (modelData && modelData.url) Qt.openUrlExternally(modelData.url)
+            onClicked: function(mouse) {
+              if (!modelData) return
+              if (mouse.button === Qt.RightButton) {
+                if (modelData.isNew) root.markOne(modelData)
+                else root.unmarkOne(modelData)
+                return
+              }
+              if (modelData.url) Qt.openUrlExternally(modelData.url)
             }
           }
         }
@@ -416,6 +455,19 @@ BarWidget {
 
       Text {
         width: parent.width
+        visible: root.showMeta
+        textFormat: Text.PlainText
+        text: strings.t("cve.markOneHint")
+        color: Commons.Color.popups.text
+        opacity: 0.6
+        wrapMode: Text.WordWrap
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+      }
+
+      Text {
+        width: parent.width
+        visible: root.showMeta
         textFormat: Text.PlainText
         text: strings.t("cve.sources")
         color: Commons.Color.popups.text
