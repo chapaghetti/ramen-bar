@@ -13,5 +13,10 @@
   "cve.nonew": "No new items",
   "cve.sourceError": "%1: %2",
   "cve.open": "Open",
-  "cve.sources": "Sources: CISA KEV, Arch, Microsoft MSRC, Ubuntu"
+  "cve.filter.all": "All",
+  "cve.filter.linux": "Linux",
+  "cve.filter.windows": "Windows",
+  "cve.filter.multi": "Multi-OS",
+  "cve.emptyFilter": "No advisories for this OS filter.",
+  "cve.sources": "Sources: CISA KEV, Arch, Microsoft MSRC, Ubuntu (ordered by severity)"
 }

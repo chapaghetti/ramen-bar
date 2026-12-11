@@ -26,11 +26,39 @@ function sourceLabel(source) {
   return s || "Source"
 }
 
+function osLabel(os) {
+  var s = clean(os, 20).toLowerCase()
+  if (s === "linux") return "Linux"
+  if (s === "windows") return "Windows"
+  if (s === "multi") return "Multi-OS"
+  return s ? s.toUpperCase() : "Other"
+}
+
+function osKey(os, source) {
+  var s = clean(os, 20).toLowerCase()
+  if (s === "linux" || s === "windows" || s === "multi") return s
+  var src = clean(source, 40).toLowerCase()
+  if (src === "arch" || src === "ubuntu") return "linux"
+  if (src === "msrc") return "windows"
+  if (src === "cisa_kev") return "multi"
+  return "other"
+}
+
 function severityLabel(severity) {
   var s = clean(severity, 20).toLowerCase()
   if (!s) return ""
   if (s === "exploited") return "EXPLOITED"
   return s.toUpperCase()
+}
+
+function severityRank(severity) {
+  var s = clean(severity, 20).toLowerCase()
+  if (s === "critical") return 5
+  if (s === "exploited") return 4
+  if (s === "high") return 3
+  if (s === "medium") return 2
+  if (s === "low") return 1
+  return 0
 }
 
 function parsePayload(raw) {
@@ -56,6 +84,7 @@ function parsePayload(raw) {
       id: clean(it.id, 500),
       source: source,
       sourceName: clean(it.sourceName, 60) || sourceLabel(source),
+      os: osKey(it.os, source),
       title: title,
       url: safeUrl(it.url),
       date: typeof it.date === "number" ? it.date : 0,
@@ -89,13 +118,6 @@ function parsePayload(raw) {
   }
 }
 
-function countNew(items) {
-  var n = 0
-  if (!Array.isArray(items)) return 0
-  for (var i = 0; i < items.length; i++) if (items[i] && items[i].isNew === true) n++
-  return n
-}
-
 function formatAge(fetchedAt) {
   if (!fetchedAt || typeof fetchedAt !== "number") return ""
   var sec = Math.floor(Date.now() / 1000) - Math.floor(fetchedAt)
@@ -114,6 +136,47 @@ function badgeText(count) {
   return count > 99 ? "99+" : String(count)
 }
 
+function filterItems(items, osFilter) {
+  var out = []
+  if (!Array.isArray(items)) return out
+  var f = clean(osFilter, 20).toLowerCase() || "all"
+  for (var i = 0; i < items.length; i++) {
+    var it = items[i]
+    if (!it) continue
+    if (f === "all" || osKey(it.os) === f) out.push(it)
+  }
+  return out
+}
+
+function sortBySeverity(items) {
+  var arr = Array.isArray(items) ? items.slice() : []
+  arr.sort(function(a, b) {
+    var sa = severityRank(a ? a.severity : "")
+    var sb = severityRank(b ? b.severity : "")
+    if (sb !== sa) return sb - sa
+    var da = (a && typeof a.date === "number") ? a.date : 0
+    var db = (b && typeof b.date === "number") ? b.date : 0
+    if (db !== da) return db - da
+    var srcA = String((a && a.source) || "")
+    var srcB = String((b && b.source) || "")
+    if (srcA < srcB) return -1
+    if (srcA > srcB) return 1
+    return 0
+  })
+  return arr
+}
+
+function visibleItems(items, osFilter) {
+  return sortBySeverity(filterItems(items, osFilter))
+}
+
+function countNew(items) {
+  var n = 0
+  if (!Array.isArray(items)) return 0
+  for (var i = 0; i < items.length; i++) if (items[i] && items[i].isNew === true) n++
+  return n
+}
+
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { clean: clean, safeUrl: safeUrl, parsePayload: parsePayload, countNew: countNew, formatAge: formatAge, badgeText: badgeText, severityLabel: severityLabel }
+  module.exports = { clean: clean, safeUrl: safeUrl, parsePayload: parsePayload, countNew: countNew, formatAge: formatAge, badgeText: badgeText, severityLabel: severityLabel, severityRank: severityRank, osLabel: osLabel, osKey: osKey, filterItems: filterItems, sortBySeverity: sortBySeverity, visibleItems: visibleItems }
 }

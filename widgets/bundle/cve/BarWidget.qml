@@ -28,10 +28,13 @@ BarWidget {
   property string fetchedAtText: ""
   property bool cached: false
   property bool stale: false
+  property string osFilter: "all" // all | linux | windows | multi
 
   readonly property bool opened: popupOpen
   readonly property string iconGlyph: "\u{F0483}" // md-shield_alert_outline
   readonly property string scriptPath: Quickshell.env("HOME") + "/.config/omarchy/plugins/ramen.bar/scripts/cve-watch"
+  readonly property var visibleItems: Model.visibleItems(root.items, root.osFilter)
+  readonly property int visibleNewCount: Model.countNew(root.visibleItems)
 
   function open() { popupOpen = true; refresh(false) }
   function close() { popupOpen = false }
@@ -136,8 +139,8 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     text: root.iconGlyph
-    tooltipText: root.newCount > 0
-      ? strings.t("cve.tooltip") + " — " + strings.t("cve.new").arg(String(root.newCount))
+    tooltipText: root.visibleNewCount > 0
+      ? strings.t("cve.tooltip") + " — " + strings.t("cve.new").arg(String(root.visibleNewCount))
       : strings.t("cve.tooltip")
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.refresh(true)
@@ -146,7 +149,7 @@ BarWidget {
 
     // Small count overlay; plain text, bounded.
     Rectangle {
-      visible: root.newCount > 0
+      visible: root.visibleNewCount > 0
       radius: height / 2
       color: Commons.Color.urgent
       anchors.top: parent.top
@@ -160,7 +163,7 @@ BarWidget {
         id: badgeLabel
         anchors.centerIn: parent
         textFormat: Text.PlainText
-        text: Model.badgeText(root.newCount)
+        text: Model.badgeText(root.visibleNewCount)
         color: "white"
         font.family: Style.font.family
         font.pixelSize: Style.font.caption - 1
@@ -238,6 +241,30 @@ BarWidget {
         font.pixelSize: Style.font.caption
       }
 
+      Row {
+        width: parent.width
+        spacing: Style.space(6)
+
+        Repeater {
+          model: [
+            { key: "all", label: strings.t("cve.filter.all") },
+            { key: "linux", label: strings.t("cve.filter.linux") },
+            { key: "windows", label: strings.t("cve.filter.windows") },
+            { key: "multi", label: strings.t("cve.filter.multi") }
+          ]
+
+          delegate: Button {
+            required property var modelData
+            readonly property bool selected: root.osFilter === modelData.key
+            text: modelData.label
+            horizontalPadding: Style.space(8)
+            verticalPadding: Style.space(4)
+            active: selected
+            onClicked: root.osFilter = modelData.key
+          }
+        }
+      }
+
       Text {
         width: parent.width
         visible: root.loading
@@ -279,11 +306,11 @@ BarWidget {
       ListView {
         id: list
         width: parent.width
-        height: root.items.length > 0 ? Style.space(360) : 0
-        visible: root.items.length > 0
+        height: root.visibleItems.length > 0 ? Style.space(360) : 0
+        visible: root.visibleItems.length > 0
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        model: root.items
+        model: root.visibleItems
         spacing: Style.space(8)
 
         delegate: Rectangle {
@@ -312,6 +339,15 @@ BarWidget {
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
                 font.bold: true
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: Model.osLabel(modelData.os)
+                color: Commons.Color.popups.text
+                opacity: 0.65
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
               }
 
               Text {
@@ -369,9 +405,9 @@ BarWidget {
 
       Text {
         width: parent.width
-        visible: !root.loading && root.items.length === 0 && root.errorKey === ""
+        visible: !root.loading && root.visibleItems.length === 0 && root.errorKey === ""
         textFormat: Text.PlainText
-        text: strings.t("cve.empty")
+        text: root.items.length > 0 ? strings.t("cve.emptyFilter") : strings.t("cve.empty")
         color: Commons.Color.popups.text
         opacity: 0.7
         font.family: Style.font.family
