@@ -29,13 +29,15 @@ BarWidget {
   property bool cached: false
   property bool stale: false
   property string osFilter: "all" // all | linux | windows | multi
+  property string sortMode: "severity" // severity | date | unread
   property bool showMeta: true
 
   readonly property bool opened: popupOpen
   readonly property string iconGlyph: "\u{F0483}" // md-shield_alert_outline
   readonly property string scriptPath: Quickshell.env("HOME") + "/.config/omarchy/plugins/ramen.bar/scripts/cve-watch"
-  readonly property var visibleItems: Model.visibleItems(root.items, root.osFilter)
+  readonly property var visibleItems: Model.visibleItems(root.items, root.osFilter, root.sortMode)
   readonly property int visibleNewCount: Model.countNew(root.visibleItems)
+  readonly property bool severityVaries: Model.hasSeverityVariation(root.visibleItems)
 
   function open() { popupOpen = true; refresh(false) }
   function close() { popupOpen = false }
@@ -263,6 +265,8 @@ BarWidget {
           if (root.stale) parts.push(strings.t("cve.stale"))
           if (root.newCount > 0) parts.push(strings.t("cve.new").arg(String(root.newCount)))
           else parts.push(strings.t("cve.nonew"))
+          if (root.sortMode === "severity" && root.visibleItems.length > 1 && !root.severityVaries)
+            parts.push(strings.t("cve.sort.noSeverity"))
           return parts.join(" · ")
         }
         color: Commons.Color.popups.text
@@ -292,6 +296,39 @@ BarWidget {
             verticalPadding: Style.space(4)
             active: selected
             onClicked: root.osFilter = modelData.key
+          }
+        }
+      }
+
+      Row {
+        width: parent.width
+        spacing: Style.space(6)
+
+        Text {
+          textFormat: Text.PlainText
+          text: strings.t("cve.sort.label")
+          color: Commons.Color.popups.text
+          opacity: 0.65
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+          anchors.verticalCenter: parent.verticalCenter
+        }
+
+        Repeater {
+          model: [
+            { key: "severity", label: strings.t("cve.sort.severity") },
+            { key: "date", label: strings.t("cve.sort.date") },
+            { key: "unread", label: strings.t("cve.sort.unread") }
+          ]
+
+          delegate: Button {
+            required property var modelData
+            readonly property bool selected: root.sortMode === modelData.key
+            text: modelData.label
+            horizontalPadding: Style.space(8)
+            verticalPadding: Style.space(4)
+            active: selected
+            onClicked: root.sortMode = modelData.key
           }
         }
       }
@@ -383,11 +420,10 @@ BarWidget {
               }
 
               Text {
-                visible: Model.severityLabel(modelData.severity) !== ""
                 textFormat: Text.PlainText
-                text: Model.severityLabel(modelData.severity)
+                text: Model.severityLabel(modelData.severity) !== "" ? Model.severityLabel(modelData.severity) : "\u2014"
                 color: modelData.severity === "critical" || modelData.severity === "exploited" ? Commons.Color.urgent : Commons.Color.popups.text
-                opacity: 0.9
+                opacity: Model.severityLabel(modelData.severity) !== "" ? 0.9 : 0.35
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
                 font.bold: true

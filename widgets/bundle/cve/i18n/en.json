@@ -21,5 +21,10 @@
   "cve.sources": "Sources: CISA KEV, Arch, Microsoft MSRC, Ubuntu (ordered by severity)",
   "cve.markOneHint": "Tip: right-click an item to mark it seen/unseen. Left-click opens it.",
   "cve.hideInfo": "Hide info",
-  "cve.showInfo": "Show info"
+  "cve.showInfo": "Show info",
+  "cve.sort.label": "Sort:",
+  "cve.sort.severity": "Severity",
+  "cve.sort.date": "Date",
+  "cve.sort.unread": "Unread",
+  "cve.sort.noSeverity": "no severity data here, newest first"
 }

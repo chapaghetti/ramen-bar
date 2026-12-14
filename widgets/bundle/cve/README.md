@@ -25,6 +25,11 @@ cache:
 - "Mark all seen" clears the new-item state for all currently loaded items.
 - Right-click an item to toggle seen/unseen (left-click opens the advisory).
 - "Hide info" hides the tip/sources footer.
+- Sort buttons order the list by **Severity** (default), **Date**, or **Unread** (unread first, then severity/date).
+- Severity comes from Arch advisories and, for Windows, is resolved per CVE via
+  Microsoft's official SUG API (the MSRC RSS carries no severity). Ubuntu
+  notices and CISA KEV entries carry no per-item severity/are all "exploited",
+  so severity sort falls back to newest-first there and the popup says so.
 - Clicking an item opens its HTTPS URL via `Qt.openUrlExternally`.
 
 All remote text is rendered as plain text.

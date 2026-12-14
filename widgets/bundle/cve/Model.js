@@ -1,7 +1,9 @@
 // Pure helpers for the CVE watch widget. No I/O.
 // Keeps rendering decisions small/testable and bounds untrusted text.
 
-var MAX_ITEMS = 80
+// Must stay >= the script's MAX_ITEMS_TOTAL so nothing is dropped before the
+// OS filter runs (truncating first can starve a source whose items sort low).
+var MAX_ITEMS = 200
 var MAX_TEXT = 260
 var MAX_URL = 500
 
@@ -148,26 +150,92 @@ function filterItems(items, osFilter) {
   return out
 }
 
+function itemDate(item) {
+  return (item && typeof item.date === "number") ? item.date : 0
+}
+
+function itemSeverity(item) {
+  return severityRank(item ? item.severity : "")
+}
+
+function itemSource(item) {
+  return String((item && item.source) || "")
+}
+
+// Deterministic tie-break: severity desc, date desc, source, id.
+function compareDefault(a, b) {
+  var sa = itemSeverity(a)
+  var sb = itemSeverity(b)
+  if (sb !== sa) return sb - sa
+  var da = itemDate(a)
+  var db = itemDate(b)
+  if (db !== da) return db - da
+  var srcA = itemSource(a)
+  var srcB = itemSource(b)
+  if (srcA < srcB) return -1
+  if (srcA > srcB) return 1
+  var idA = String((a && a.id) || "")
+  var idB = String((b && b.id) || "")
+  if (idA < idB) return -1
+  if (idA > idB) return 1
+  return 0
+}
+
+function isUnread(item) {
+  return !!item && item.isNew === true
+}
+
+// True when the feed actually carries more than one severity level, i.e.
+// severity sorting can visibly reorder the list.
+function hasSeverityVariation(items) {
+  if (!Array.isArray(items) || items.length < 2) return false
+  var first = null
+  for (var i = 0; i < items.length; i++) {
+    var rank = itemSeverity(items[i])
+    if (first === null) first = rank
+    else if (rank !== first) return true
+  }
+  return false
+}
+
 function sortBySeverity(items) {
   var arr = Array.isArray(items) ? items.slice() : []
+  arr.sort(compareDefault)
+  return arr
+}
+
+function sortByDate(items) {
+  var arr = Array.isArray(items) ? items.slice() : []
   arr.sort(function(a, b) {
-    var sa = severityRank(a ? a.severity : "")
-    var sb = severityRank(b ? b.severity : "")
-    if (sb !== sa) return sb - sa
-    var da = (a && typeof a.date === "number") ? a.date : 0
-    var db = (b && typeof b.date === "number") ? b.date : 0
+    var da = itemDate(a)
+    var db = itemDate(b)
     if (db !== da) return db - da
-    var srcA = String((a && a.source) || "")
-    var srcB = String((b && b.source) || "")
-    if (srcA < srcB) return -1
-    if (srcA > srcB) return 1
-    return 0
+    return compareDefault(a, b)
   })
   return arr
 }
 
-function visibleItems(items, osFilter) {
-  return sortBySeverity(filterItems(items, osFilter))
+// Unread first, then the usual severity/date ordering inside each group.
+function sortByUnread(items) {
+  var arr = Array.isArray(items) ? items.slice() : []
+  arr.sort(function(a, b) {
+    var ua = isUnread(a) ? 1 : 0
+    var ub = isUnread(b) ? 1 : 0
+    if (ub !== ua) return ub - ua
+    return compareDefault(a, b)
+  })
+  return arr
+}
+
+function sortItems(items, sortMode) {
+  var mode = clean(sortMode, 20).toLowerCase()
+  if (mode === "date") return sortByDate(items)
+  if (mode === "unread") return sortByUnread(items)
+  return sortBySeverity(items)
+}
+
+function visibleItems(items, osFilter, sortMode) {
+  return sortItems(filterItems(items, osFilter), sortMode)
 }
 
 function countNew(items) {
@@ -178,5 +246,5 @@ function countNew(items) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { clean: clean, safeUrl: safeUrl, parsePayload: parsePayload, countNew: countNew, formatAge: formatAge, badgeText: badgeText, severityLabel: severityLabel, severityRank: severityRank, osLabel: osLabel, osKey: osKey, filterItems: filterItems, sortBySeverity: sortBySeverity, visibleItems: visibleItems }
+  module.exports = { clean: clean, safeUrl: safeUrl, parsePayload: parsePayload, countNew: countNew, formatAge: formatAge, badgeText: badgeText, severityLabel: severityLabel, severityRank: severityRank, osLabel: osLabel, osKey: osKey, filterItems: filterItems, isUnread: isUnread, hasSeverityVariation: hasSeverityVariation, sortBySeverity: sortBySeverity, sortByDate: sortByDate, sortByUnread: sortByUnread, sortItems: sortItems, visibleItems: visibleItems }
 }
