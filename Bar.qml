@@ -63,7 +63,8 @@ Item {
     { key: "indicators", file: "widgets/bundle/indicators/Indicators.qml" },
     { key: "power", file: "widgets/bundle/power/Panel.qml" },
     { key: "dictionary", file: "widgets/bundle/dictionary/BarWidget.qml" },
-    { key: "cve", file: "widgets/bundle/cve/BarWidget.qml" }
+    { key: "cve", file: "widgets/bundle/cve/BarWidget.qml" },
+    { key: "wishbar", file: "widgets/bundle/wishbar/BarWidget.qml" }
   ]
   // Populated by loadBundledWidgets as the components reach Ready. Reassigning
   // the object (new identity) re-evaluates every slot's registryComponent.

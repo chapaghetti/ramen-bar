@@ -1,0 +1,595 @@
+#!/usr/bin/env python3
+"""Fetch Steam wishlist totals for the ramen-bar wishbar widget.
+
+No third-party deps. Fixed HTTPS endpoints only. Bounded fetch/parse.
+Reads config from ~/.config/ramen-bar/wishbar.json (or WISHBAR_CONFIG).
+Stores per-day cache and state under XDG cache/state dirs.
+
+Config (JSON):
+  {
+    "appId": 1234560,
+    "apiKey": "...",              # Steam Financial API Group key
+    "pollMinutes": 15,
+    "soundEnabled": true,
+    "payoutMinimum": 1,
+    "jackpotAt": 10,
+    "milestoneMode": "all",       # all | major | off
+    "milestoneStart": 100,
+    "holdWhileAway": false
+  }
+
+The API key is sensitive; the file should be chmod 0600.
+Output is a small JSON document to stdout.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+UA = "ramen-bar-wishbar/1.0 (+https://github.com/chapaghetti/ramen-bar)"
+TIMEOUT = 30
+MAX_BYTES = 2 * 1024 * 1024
+MAX_DAYS = 4000  # safety bound
+REFRESH_WINDOW = 3  # re-fetch today + last N closed days
+RECENT_RECHECK = 60 * 60  # seconds
+
+STEAM_API = "https://partner.steam-api.com/IPartnerFinancialsService/GetAppWishlistReporting/v001/"
+STEAM_STORE = "https://store.steampowered.com/api/appdetails"
+
+
+def now() -> int:
+    return int(time.time())
+
+
+def xdg_dir(env: str, fallback: str) -> Path:
+    val = os.environ.get(env)
+    if val and os.path.isabs(val):
+        return Path(val)
+    return Path.home() / fallback
+
+
+def config_path() -> Path:
+    p = os.environ.get("WISHBAR_CONFIG")
+    if p:
+        return Path(os.path.expanduser(p))
+    return Path.home() / ".config" / "ramen-bar" / "wishbar.json"
+
+
+def cache_path(app_id: int) -> Path:
+    return xdg_dir("XDG_CACHE_HOME", ".cache") / "ramen-bar" / f"wishbar-{app_id}.json"
+
+
+def state_path(app_id: int) -> Path:
+    return xdg_dir("XDG_STATE_HOME", ".local/state") / "ramen-bar" / f"wishbar-state-{app_id}.json"
+
+
+def load_json(path: Path, default: Any) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+
+
+def save_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except Exception:
+        pass
+
+
+def clean_text(value: Any, limit: int = 280) -> str:
+    if value is None:
+        return ""
+    text = str(value)
+    text = "".join(ch if (ch >= " " and ch != "\x7f") else " " for ch in text)
+    text = " ".join(text.split()).strip()
+    if len(text) > limit:
+        text = text[: limit - 1].rstrip() + "\u2026"
+    return text
+
+
+def as_int(v: Any, default: int = 0) -> int:
+    if isinstance(v, bool):
+        return int(v)
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float):
+        return int(v)
+    if isinstance(v, str):
+        v = v.strip()
+        if v.lstrip("-").isdigit():
+            try:
+                return int(v)
+            except Exception:
+                return default
+    return default
+
+
+def utc_today() -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime())
+
+
+def days_ago(n: int) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(now() - n * 86400))
+
+
+def parse_date(s: str) -> tuple[int, int, int] | None:
+    s = (s or "").strip()
+    # accept YYYY-MM-DD, YYYY/MM/DD, YYYYMMDD
+    digits = "".join(ch for ch in s if ch.isdigit())
+    if len(digits) < 8:
+        return None
+    y, m, d = int(digits[0:4]), int(digits[4:6]), int(digits[6:8])
+    if y < 2000 or y > 2100 or m < 1 or m > 12 or d < 1 or d > 31:
+        return None
+    return (y, m, d)
+
+
+def fmt_date(t: tuple[int, int, int]) -> str:
+    return f"{t[0]:04d}-{t[1]:02d}-{t[2]:02d}"
+
+
+def date_range(start: str, end: str) -> list[str]:
+    ps = parse_date(start)
+    pe = parse_date(end)
+    if not ps or not pe:
+        return []
+    # convert to ordinal via timegm
+    import calendar
+
+    try:
+        ds = calendar.timegm((ps[0], ps[1], ps[2], 0, 0, 0))
+        de = calendar.timegm((pe[0], pe[1], pe[2], 0, 0, 0))
+    except Exception:
+        return []
+    if de < ds:
+        return []
+    out = []
+    cur = ds
+    while cur <= de and len(out) < MAX_DAYS:
+        out.append(time.strftime("%Y-%m-%d", time.gmtime(cur)))
+        cur += 86400
+    return out
+
+
+def fetch_url(url: str, headers: dict[str, str] | None = None) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+        final = resp.geturl() or ""
+        if not final.startswith("https://"):
+            raise ValueError("non-https final url")
+        src_host = urllib.parse.urlparse(url).netloc.lower()
+        final_host = urllib.parse.urlparse(final).netloc.lower()
+        # allow same host; Steam may redirect within same host
+        if final_host != src_host:
+            raise ValueError("unexpected redirect host")
+        data = resp.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise ValueError("response too large")
+        return data
+
+
+def fetch_steam_day(api_key: str, app_id: int, date: str) -> dict[str, Any]:
+    qs = urllib.parse.urlencode({"key": api_key, "appid": str(app_id), "date": date})
+    url = STEAM_API + "?" + qs
+    raw = fetch_url(url, {"Accept": "application/json"})
+    obj = json.loads(raw.decode("utf-8", errors="replace"))
+    if not isinstance(obj, dict):
+        raise ValueError("bad response")
+    r = obj.get("response")
+    if not isinstance(r, dict):
+        r = obj
+    report: dict[str, Any] = {"date": date}
+    min_date = r.get("app_min_date")
+    if isinstance(min_date, str):
+        pd = parse_date(min_date)
+        if pd:
+            report["app_min_date"] = fmt_date(pd)
+    s = r.get("wishlist_summary")
+    if isinstance(s, dict):
+        report["summary"] = {
+            "adds": as_int(s.get("wishlist_adds")),
+            "deletes": as_int(s.get("wishlist_deletes")),
+            "purchases": as_int(s.get("wishlist_purchases")),
+            "gifts": as_int(s.get("wishlist_gifts")),
+        }
+    return report
+
+
+def fetch_store_name(app_id: int) -> str:
+    qs = urllib.parse.urlencode({"appids": str(app_id), "filters": "basic", "l": "english"})
+    url = STEAM_STORE + "?" + qs
+    try:
+        raw = fetch_url(url, {"Accept": "application/json"})
+        obj = json.loads(raw.decode("utf-8", errors="replace"))
+        if not isinstance(obj, dict):
+            return ""
+        entry = obj.get(str(app_id))
+        if not isinstance(entry, dict):
+            return ""
+        data = entry.get("data")
+        if not isinstance(data, dict):
+            return ""
+        name = data.get("name")
+        return clean_text(name, 120) if isinstance(name, str) else ""
+    except Exception:
+        return ""
+
+def summarize(day: dict[str, Any]) -> dict[str, int]:
+    s = day.get("summary")
+    if not isinstance(s, dict):
+        s = {}
+    adds = as_int(s.get("adds"))
+    deletes = as_int(s.get("deletes"))
+    purchases = as_int(s.get("purchases"))
+    gifts = as_int(s.get("gifts"))
+    return {"adds": adds, "deletes": deletes, "purchases": purchases, "gifts": gifts, "net": adds - deletes - purchases - gifts}
+
+
+def total_from_days(days: dict[str, Any]) -> int:
+    total = 0
+    for _, v in days.items():
+        if isinstance(v, dict):
+            total += as_int(v.get("net"))
+    return total
+
+
+# ---- milestone logic (mirrors Wishbar) ----
+STEPS = [(1.0, True), (1.5, False), (2.0, False), (2.5, True), (3.0, False), (4.0, False), (5.0, True), (7.5, False)]
+
+
+def milestones_between(lower: int, upper: int, mode: str, start: int) -> list[dict[str, Any]]:
+    if upper <= lower or mode == "off":
+        return []
+    out = []
+    scale = 100.0
+    # iterate scales until past upper
+    guard = 0
+    while int(scale) <= upper and guard < 50:
+        guard += 1
+        for mult, is_major in STEPS:
+            v = int(mult * scale)
+            if v <= lower or v > upper:
+                continue
+            if v < start:
+                continue
+            if mode == "major" and not is_major:
+                continue
+            out.append({"value": v, "isMajor": is_major})
+        scale *= 10
+    # also allow milestones below 100 if start is lower (not expected), but keep simple
+    out.sort(key=lambda x: x["value"])
+    # dedupe
+    dedup = []
+    seen = set()
+    for m in out:
+        if m["value"] in seen:
+            continue
+        seen.add(m["value"])
+        dedup.append(m)
+    return dedup
+
+
+def highest_milestone_at_or_below(n: int, mode: str, start: int) -> int:
+    # compute by scanning up to n (bounded by scales)
+    best = 0
+    scale = 100.0
+    guard = 0
+    while int(scale) <= n and guard < 60:
+        guard += 1
+        for mult, is_major in STEPS:
+            v = int(mult * scale)
+            if v > n or v < start:
+                continue
+            if mode == "major" and not is_major:
+                continue
+            if v > best:
+                best = v
+        scale *= 10
+    return best
+
+
+def next_milestone(after: int, mode: str, start: int) -> dict[str, Any] | None:
+    if mode == "off":
+        return None
+    limit = max(after * 3, start, 200)
+    ms = milestones_between(after, limit, mode, start)
+    return ms[0] if ms else None
+
+
+def iso_utc_now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def load_config() -> dict[str, Any]:
+    path = config_path()
+    cfg = load_json(path, None)
+    if not isinstance(cfg, dict):
+        return {"_configPath": str(path), "_missing": True}
+    cfg["_configPath"] = str(path)
+    cfg["_missing"] = False
+    return cfg
+
+
+def config_error(cfg: dict[str, Any]) -> str | None:
+    if cfg.get("_missing"):
+        return "missing_config"
+    app_id = as_int(cfg.get("appId"), 0)
+    if app_id <= 0:
+        return "missing_app_id"
+    key = cfg.get("apiKey")
+    if not isinstance(key, str) or not key.strip():
+        return "missing_api_key"
+    return None
+
+
+def safe_cfg_view(cfg: dict[str, Any]) -> dict[str, Any]:
+    # never echo the API key
+    keep = ["appId", "pollMinutes", "soundEnabled", "payoutMinimum", "jackpotAt", "milestoneMode", "milestoneStart", "holdWhileAway"]
+    out = {}
+    for k in keep:
+        if k in cfg:
+            out[k] = cfg[k]
+    out["configPath"] = cfg.get("_configPath")
+    return out
+
+
+def should_refresh_recent(state: dict[str, Any]) -> bool:
+    last = as_int(state.get("lastRecentCheck"), 0)
+    return last <= 0 or (now() - last) >= RECENT_RECHECK
+
+
+def refresh(app_id: int, api_key: str, cfg: dict[str, Any], state: dict[str, Any], force: bool) -> dict[str, Any]:
+    cache_p = cache_path(app_id)
+    cache = load_json(cache_p, {})
+    if not isinstance(cache, dict) or as_int(cache.get("appID")) != app_id:
+        cache = {"appID": app_id, "days": {}, "minDate": None}
+    days = cache.get("days")
+    if not isinstance(days, dict):
+        days = {}
+        cache["days"] = days
+
+    # Reuse a recent successful fetch unless forced or stale.
+    poll_minutes = as_int(cfg.get("pollMinutes"), 15)
+    if poll_minutes < 1:
+        poll_minutes = 15
+    stale_after = max(60, poll_minutes * 60 - 15)
+    last_fetch = as_int(state.get("lastFetchAt"), 0)
+    if not force and last_fetch > 0 and (now() - last_fetch) < stale_after and days:
+        return {
+            "ok": True,
+            "appId": app_id,
+            "days": days,
+            "minDate": cache.get("minDate"),
+            "fetchedAt": last_fetch,
+            "cached": True,
+            "source": "cache",
+        }
+
+    today = utc_today()
+    today_report = fetch_steam_day(api_key, app_id, today)
+    min_date = cache.get("minDate")
+    if isinstance(today_report.get("app_min_date"), str):
+        min_date = today_report["app_min_date"]
+        cache["minDate"] = min_date
+    if "summary" in today_report:
+        days[today] = summarize(today_report)
+
+    if not isinstance(min_date, str) or not parse_date(min_date):
+        # no data yet
+        save_json(cache_p, cache)
+        state["lastFetchAt"] = now()
+        state["lastError"] = ""
+        return {"ok": True, "appId": app_id, "days": days, "minDate": None, "fetchedAt": state["lastFetchAt"], "cached": False, "source": "steam"}
+
+    recent_cutoff = days_ago(REFRESH_WINDOW)
+    all_dates = date_range(min_date, days_ago(1))
+    recheck_recent = should_refresh_recent(state)
+    to_fetch = []
+    for d in all_dates:
+        if d not in days:
+            to_fetch.append(d)
+        elif recheck_recent and d >= recent_cutoff:
+            to_fetch.append(d)
+    # Bound fetches per run so we don't hammer the API on first sync.
+    # Missing days are prioritized; recent rechecks fill remaining budget.
+    missing = [d for d in to_fetch if d not in days]
+    recent = [d for d in to_fetch if d in days]
+    fetch_list = (missing + recent)[:120]
+
+    for d in fetch_list:
+        try:
+            rep = fetch_steam_day(api_key, app_id, d)
+            if "summary" in rep:
+                days[d] = summarize(rep)
+            elif d < recent_cutoff:
+                days[d] = {"adds": 0, "deletes": 0, "purchases": 0, "gifts": 0, "net": 0}
+        except Exception:
+            # leave missing recent days for retry; fill very old missing days with zero to avoid loops
+            if d < recent_cutoff and d not in days:
+                days[d] = {"adds": 0, "deletes": 0, "purchases": 0, "gifts": 0, "net": 0}
+    if recheck_recent:
+        state["lastRecentCheck"] = now()
+
+    save_json(cache_p, cache)
+    state["lastFetchAt"] = now()
+    state["lastError"] = ""
+    state["minDate"] = min_date
+    return {"ok": True, "appId": app_id, "days": days, "minDate": min_date, "fetchedAt": state["lastFetchAt"], "cached": False, "source": "steam", "fetchedDays": len(fetch_list), "pendingDays": max(0, len(to_fetch) - len(fetch_list))}
+
+
+def build_output(cfg: dict[str, Any], state: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    mode = str(cfg.get("milestoneMode") or "all")
+    if mode not in ("all", "major", "off"):
+        mode = "all"
+    start = as_int(cfg.get("milestoneStart"), 100)
+    payout_min = max(1, as_int(cfg.get("payoutMinimum"), 1))
+    jackpot_at = as_int(cfg.get("jackpotAt"), 10)
+
+    days = result.get("days") if isinstance(result.get("days"), dict) else {}
+    total = total_from_days(days)
+
+    # compute today's/7/30 net from UTC day keys
+    today_key = utc_today()
+    last7 = {days_ago(i) for i in range(0, 7)}
+    last30 = {days_ago(i) for i in range(0, 30)}
+    today_net = as_int(days.get(today_key, {}).get("net")) if isinstance(days.get(today_key), dict) else 0
+    net7 = 0
+    net30 = 0
+    for k, v in days.items():
+        if not isinstance(v, dict) or not isinstance(k, str):
+            continue
+        n = as_int(v.get("net"))
+        if k in last7:
+            net7 += n
+        if k in last30:
+            net30 += n
+
+    # 14-day history (oldest -> newest)
+    history = []
+    for i in range(13, -1, -1):
+        k = days_ago(i)
+        v = days.get(k)
+        history.append({"date": k, "net": as_int(v.get("net")) if isinstance(v, dict) else 0})
+
+    # detect delta / celebration
+    prev_seen = state.get("lastSeenTotal")
+    prev_seen_int = as_int(prev_seen, -1) if prev_seen is not None else None
+    first_seen = prev_seen is None
+    delta = 0
+    crossed = None
+    celebrate = False
+    quiet = False
+    if prev_seen_int is not None and prev_seen_int >= 0:
+        delta = total - prev_seen_int
+        if delta > 0:
+            last_milestone = as_int(state.get("lastMilestone"), highest_milestone_at_or_below(prev_seen_int, mode, start))
+            crossed_list = milestones_between(max(prev_seen_int, last_milestone), total, mode, start)
+            crossed = crossed_list[-1] if crossed_list else None
+            is_quiet = (delta < payout_min) and (crossed is None)
+            if is_quiet:
+                quiet = True
+                state["lastSeenTotal"] = total
+            else:
+                celebrate = True
+                state["lastSeenTotal"] = total
+                if crossed:
+                    state["lastMilestone"] = crossed["value"]
+        elif delta < 0:
+            # total went down (refunds/corrections) - keep baseline in sync silently
+            state["lastSeenTotal"] = total
+            delta = 0
+    else:
+        # first run: baseline only, no celebration
+        state["lastSeenTotal"] = total
+        state["lastMilestone"] = highest_milestone_at_or_below(total, mode, start)
+
+    next_ms = next_milestone(total, mode, start)
+    app_name = state.get("appName") if isinstance(state.get("appName"), str) else ""
+
+    return {
+        "ok": True,
+        "appId": result.get("appId"),
+        "appName": app_name,
+        "total": total,
+        "todayNet": today_net,
+        "net7": net7,
+        "net30": net30,
+        "history": history,
+        "fetchedAt": as_int(result.get("fetchedAt"), now()),
+        "fetchedAtText": iso_utc_now(),
+        "cached": bool(result.get("cached")),
+        "pendingDays": as_int(result.get("pendingDays"), 0),
+        "delta": delta,
+        "celebrate": celebrate,
+        "quiet": quiet,
+        "crossedMilestone": crossed,
+        "nextMilestone": next_ms,
+        "payoutMinimum": payout_min,
+        "jackpotAt": jackpot_at,
+        "milestoneMode": mode,
+        "milestoneStart": start,
+        "config": safe_cfg_view(cfg),
+        "firstSeen": first_seen,
+    }
+
+
+def main(argv: list[str]) -> int:
+    force = "--refresh" in argv or "--force" in argv
+    cfg = load_config()
+    err = config_error(cfg)
+    if err:
+        out = {
+            "ok": False,
+            "error": err,
+            "message": {
+                "missing_config": "Config file not found. Set appId and apiKey in the config file.",
+                "missing_app_id": "Missing appId in config.",
+                "missing_api_key": "Missing apiKey in config.",
+            }.get(err, err),
+            "config": safe_cfg_view(cfg),
+        }
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+
+    app_id = as_int(cfg.get("appId"), 0)
+    api_key = str(cfg.get("apiKey") or "").strip()
+    st_path = state_path(app_id)
+    state = load_json(st_path, {})
+    if not isinstance(state, dict):
+        state = {}
+
+    # Fetch app name occasionally (best effort, no key).
+    if not state.get("appName") or (now() - as_int(state.get("appNameFetchedAt"), 0)) > 86400:
+        name = fetch_store_name(app_id)
+        if name:
+            state["appName"] = name
+        state["appNameFetchedAt"] = now()
+
+    try:
+        result = refresh(app_id, api_key, cfg, state, force)
+        out = build_output(cfg, state, result)
+        # persist state (never store api key)
+        save_json(st_path, state)
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    except urllib.error.HTTPError as e:
+        body = ""
+        try:
+            body = e.read(200).decode("utf-8", errors="replace")
+        except Exception:
+            pass
+        msg = f"Steam HTTP {e.code}"
+        if e.code in (401, 403):
+            msg = f"Steam rejected the key (HTTP {e.code}). Use a Steamworks Financial API Group key with access to this app."
+        state["lastError"] = msg
+        state["lastErrorAt"] = now()
+        save_json(st_path, state)
+        out = {"ok": False, "error": "http", "status": e.code, "message": msg, "detail": clean_text(body, 120), "config": safe_cfg_view(cfg), "appId": app_id, "appName": state.get("appName", "")}
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    except Exception as e:
+        msg = clean_text(f"{e.__class__.__name__}: {e}", 200)
+        state["lastError"] = msg
+        state["lastErrorAt"] = now()
+        save_json(st_path, state)
+        cached = load_json(cache_path(app_id), {})
+        days = cached.get("days") if isinstance(cached, dict) and isinstance(cached.get("days"), dict) else {}
+        total = total_from_days(days) if days else None
+        out = {"ok": False, "error": "fetch_failed", "message": msg, "config": safe_cfg_view(cfg), "appId": app_id, "appName": state.get("appName", ""), "total": total}
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -99,6 +99,7 @@ which widget id a layout references — `omarchy.workspaces`,
 | `indicators` | red-accented indicator theme |
 | `power` | warm battery colors with percentage emphasized |
 | `dictionary` | opt-in English dictionary card over a fixed HTTPS endpoint |
+| `wishbar` | opt-in Steam wishlist total/stats (local config + Steamworks Financial API key) |
 
 Because the override is keyed on the widget's dot-suffix, these work on the
 stock first-party widgets, on any clones you have installed, and on a fresh

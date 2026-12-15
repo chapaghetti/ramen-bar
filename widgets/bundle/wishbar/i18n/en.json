@@ -1,0 +1,23 @@
+{
+  "wishbar.tooltip": "Steam wishlists",
+  "wishbar.title": "Steam wishlists",
+  "wishbar.wishlists": "%1 wishlists",
+  "wishbar.total": "%1 wishlists",
+  "wishbar.today": "Today",
+  "wishbar.days7": "7 days",
+  "wishbar.days30": "30 days",
+  "wishbar.history": "Last 14 days (net)",
+  "wishbar.nextMilestone": "Next milestone: %1",
+  "wishbar.refresh": "Refresh",
+  "wishbar.loading": "Loading…",
+  "wishbar.updated": "Updated %1",
+  "wishbar.cached": "cached",
+  "wishbar.notConfigured": "Not configured",
+  "wishbar.error.parse": "Could not read wishlist data.",
+  "wishbar.error.fetch": "Could not fetch wishlist data.",
+  "wishbar.error.http": "Steam API error.",
+  "wishbar.error.missingConfig": "Config file not found.",
+  "wishbar.error.missingAppId": "Missing appId in config.",
+  "wishbar.error.missingApiKey": "Missing apiKey in config.",
+  "wishbar.configHint": "Create %1 with {\"appId\":123456,\"apiKey\":\"...\"} (Steamworks Financial API Group key). chmod 600 it."
+}
