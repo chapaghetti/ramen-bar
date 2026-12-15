@@ -217,6 +217,7 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     text: root.iconGlyph + " " + root.displayTotal
+    foreground: "#ffffff"
     tooltipText: root.tooltip
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) root.refresh(true)
