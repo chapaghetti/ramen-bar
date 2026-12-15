@@ -38,7 +38,7 @@ BarWidget {
   property int celebrateQueued: 0
 
   readonly property bool opened: popupOpen
-  readonly property string iconGlyph: "♥"
+  readonly property string iconGlyph: "\u{F02D1}" // md-heart (filled)
   readonly property string scriptPath: Quickshell.env("HOME") + "/.config/omarchy/plugins/ramen.bar/scripts/wishbar-watch"
   readonly property string soundDir: Quickshell.env("HOME") + "/.config/omarchy/plugins/ramen.bar/widgets/bundle/wishbar/sounds"
   readonly property string configPathHint: Quickshell.env("HOME") + "/.config/ramen-bar/wishbar.json"
