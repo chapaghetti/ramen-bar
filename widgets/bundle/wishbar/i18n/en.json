@@ -19,5 +19,8 @@
   "wishbar.error.missingConfig": "Config file not found.",
   "wishbar.error.missingAppId": "Missing appId in config.",
   "wishbar.error.missingApiKey": "Missing apiKey in config.",
-  "wishbar.configHint": "Create %1 with {\"appId\":123456,\"apiKey\":\"...\"} (Steamworks Financial API Group key). chmod 600 it."
+  "wishbar.configHint": "Create %1 with {\"appId\":123456,\"apiKey\":\"...\"} (Steamworks Financial API Group key). chmod 600 it.",
+  "wishbar.adds": "Adds",
+  "wishbar.removes": "Removals",
+  "wishbar.net": "Net"
 }

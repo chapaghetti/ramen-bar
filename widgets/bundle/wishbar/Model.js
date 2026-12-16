@@ -72,7 +72,14 @@ function parsePayload(raw) {
     for (var i = 0; i < data.history.length && i < 60; i++) {
       var h = data.history[i];
       if (!h || typeof h !== "object") continue;
-      history.push({ date: clean(h.date, 20), net: asInt(h.net, 0) });
+      history.push({
+        date: clean(h.date, 20),
+        net: asInt(h.net, 0),
+        adds: asInt(h.adds, 0),
+        deletes: asInt(h.deletes, 0),
+        purchases: asInt(h.purchases, 0),
+        gifts: asInt(h.gifts, 0)
+      });
     }
   }
 

@@ -459,8 +459,15 @@ def build_output(cfg: dict[str, Any], state: dict[str, Any], result: dict[str, A
     history = []
     for i in range(13, -1, -1):
         k = days_ago(i)
-        v = days.get(k)
-        history.append({"date": k, "net": as_int(v.get("net")) if isinstance(v, dict) else 0})
+        v = days.get(k) if isinstance(days.get(k), dict) else {}
+        history.append({
+            "date": k,
+            "net": as_int(v.get("net")),
+            "adds": as_int(v.get("adds")),
+            "deletes": as_int(v.get("deletes")),
+            "purchases": as_int(v.get("purchases")),
+            "gifts": as_int(v.get("gifts")),
+        })
 
     # detect delta / celebration
     prev_seen = state.get("lastSeenTotal")

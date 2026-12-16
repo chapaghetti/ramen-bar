@@ -314,11 +314,16 @@ BarWidget {
       Text {
         width: parent.width
         textFormat: Text.PlainText
-        text: strings.t("wishbar.history")
+        text: chart.hoveredDay
+          ? (chart.hoveredDay.date + "  ·  " + strings.t("wishbar.adds") + ": " + String(chart.hoveredDay.adds || 0)
+             + "  " + strings.t("wishbar.removes") + ": " + String((chart.hoveredDay.deletes || 0) + (chart.hoveredDay.purchases || 0) + (chart.hoveredDay.gifts || 0))
+             + "  " + strings.t("wishbar.net") + ": " + Model.signed(chart.hoveredDay.net || 0))
+          : strings.t("wishbar.history")
         color: Commons.Color.popups.text
-        opacity: 0.7
+        opacity: 0.85
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
+        elide: Text.ElideRight
       }
 
       Row {
@@ -327,13 +332,16 @@ BarWidget {
         height: Style.space(56)
         spacing: Style.space(3)
         property int maxAbs: Model.maxAbs(root.history)
+        property var hoveredDay: null
 
         Repeater {
           model: root.history
           delegate: Item {
+            id: barItem
             required property var modelData
             width: Math.max(2, (chart.width - Style.space(3) * 13) / 14)
             height: chart.height
+
             Rectangle {
               anchors.horizontalCenter: parent.horizontalCenter
               anchors.bottom: parent.verticalCenter
@@ -358,6 +366,65 @@ BarWidget {
               height: 1
               color: Commons.Color.popups.text
               opacity: 0.15
+            }
+
+            MouseArea {
+              id: barHover
+              anchors.fill: parent
+              hoverEnabled: true
+              acceptedButtons: Qt.NoButton
+              onEntered: chart.hoveredDay = modelData
+              onExited: if (chart.hoveredDay === modelData) chart.hoveredDay = null
+            }
+
+            Rectangle {
+              visible: barHover.containsMouse
+              z: 10
+              radius: Style.space(4)
+              color: Commons.Color.popups.background
+              border.width: 1
+              border.color: Qt.alpha(Commons.Color.popups.text, 0.15)
+              width: tipCol.implicitWidth + Style.space(10)
+              height: tipCol.implicitHeight + Style.space(8)
+              anchors.horizontalCenter: parent.horizontalCenter
+              anchors.bottom: parent.top
+              anchors.bottomMargin: Style.space(4)
+
+              Column {
+                id: tipCol
+                anchors.centerIn: parent
+                spacing: Style.space(1)
+                Text {
+                  textFormat: Text.PlainText
+                  text: modelData.date || ""
+                  color: Commons.Color.popups.text
+                  opacity: 0.7
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  text: strings.t("wishbar.adds") + ": " + String(modelData.adds || 0)
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  text: strings.t("wishbar.removes") + ": " + String((modelData.deletes || 0) + (modelData.purchases || 0) + (modelData.gifts || 0))
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
+                Text {
+                  textFormat: Text.PlainText
+                  text: strings.t("wishbar.net") + ": " + Model.signed(modelData.net || 0)
+                  color: Commons.Color.popups.text
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                }
+              }
             }
           }
         }
